@@ -11,9 +11,11 @@
 
 import tkinter as tk
 from tkinter import simpledialog
-from data import get_face_data, remove_name, store_embeddings
 from embeddings import create_embedding
-from model import train, verify, recognize
+import model
+import data
+import threading 
+
 
 def main():
     root = tk.Tk()
@@ -55,44 +57,79 @@ def main():
     def show_frame(frame):
         frame.tkraise()
 
-# Function for Recognition Process
-    def recog():
-        person_name = simpledialog.askstring("Input", "Enter the persons name: ")
-        if person_name:
-            images, _ = get_face_data(person_name)
-            embeddings, _ = create_embedding(images, person_name)           
-            name, confidence = recognize(embeddings)
-            resultant_label.config(text=f"Result: {name} | {confidence:.2f}")
+# Function for multithreading 
+    def thread_func(func, button=None, result=False):
+        if result:
+            update_result("Processing...")
+        if button:
+            button.config(state="disabled")
+        def wrapper():
+            try:
+                func()
+            finally:
+                if button:
+                    button.config(state="normal")
+        threading.Thread(target=wrapper).start() 
 
+# Util Function for Facial Data
+    def retrieve_facial_data(seconds=3):
+        images, _ = data.get_face_data("", seconds)
+        embeddings, _ = create_embedding(images, "")
+        return embeddings
+
+# Function to Ppdate Result Label
+    def update_result(text):
+        resultant_label.config(text=text)
+
+# Function for Recognition Process
+    def recognize_person():
+        def thread_safe():
+            embeddings = retrieve_facial_data()
+            name, confidence = model.recognize(embeddings)
+            root.after(0, lambda: update_result(f"Result: {name} | {confidence:.2f}"))       
+        thread_func(thread_safe, button=recog_button, result=True)
+
+
+# Function for Verification 
     def verify_person():
         person_name = simpledialog.askstring("Input", "Enter the persons name: ")
         if person_name:
-            images, _ = get_face_data(person_name)
-            embeddings, _ = create_embedding(images, person_name)
-            verified, similarity = verify(embeddings, person_name)
-            resultant_label.config(text=f"Result: {verified} | {similarity:.2f}")
+            def thread_safe():
+                embeddings = retrieve_facial_data()
+                verified, similarity = model.verify(embeddings, person_name)
+                root.after(0, lambda: update_result(f"Result: {verified} | {similarity:.2f}"))
+            thread_func(thread_safe, button=verify_button, result=True)
 
+
+# Function for Adding People to Data
     def add_person():
         person_name = simpledialog.askstring("Input", "Enter the persons name: ")
         if person_name:
-            images, _ = get_face_data(person_name)
-            embeddings, _ = create_embedding(images, person_name)
-            store_embeddings(embeddings, person_name)
-            train()
+            def thread_safe():
+                embeddings = retrieve_facial_data(10)
+                data.store_embeddings(embeddings, person_name)
+                if data.num_people() > 1:
+                    model.train()
+            thread_func(thread_safe, button=add_button, result=False)
 
+# Function for Removing People from Data
     def remove_person():
         person_name = simpledialog.askstring("Input", "Enter the persons name: ")
         if person_name:
-            remove_name(person_name)
+            data.remove_name(person_name)
+
+
 
 # Widgets for main_frame (outside the function)
     label = tk.Label(main_frame, text="Select options given", font=("Arial", 12))
     label.grid(row=0, column=0, columnspan=2, pady=10)
 
-    edit_people = tk.Button(main_frame, text="Edit People", command=lambda: show_frame(edit_frame))
+    edit_people = tk.Button(main_frame, text="Edit People", 
+                            command=lambda: show_frame(edit_frame))
     edit_people.grid(row=1, column=0, padx=10, pady=10)
     
-    recognition = tk.Button(main_frame, text="Recognition", command=lambda: show_frame(recognition_frame))
+    recognition = tk.Button(main_frame, text="Recognition", 
+                            command=lambda: show_frame(recognition_frame))
     recognition.grid(row=1, column=1, padx=10, pady=10)
 
 # Widgets for edit_frame
@@ -100,10 +137,12 @@ def main():
     edit_label.grid(row=0, column=0, columnspan=2, pady=10)
 
 # Buttons for add and remove
-    add_button = tk.Button(edit_frame, text="Add People", command=add_person)
+    add_button = tk.Button(edit_frame, text="Add People", 
+                           command=add_person)
     add_button.grid(row=1, column=0, padx=10, pady=10)
 
-    remove_button = tk.Button(edit_frame, text="Remove People", command=remove_person)
+    remove_button = tk.Button(edit_frame, text="Remove People", 
+                              command=remove_person)
     remove_button.grid(row=1, column=1, padx=10, pady=10)
 
 # Back button to return to main_frame
@@ -116,13 +155,16 @@ def main():
     resultant_label = tk.Label(recognition_frame, text="Result: ", font=("Arial", 10))
     resultant_label.grid(row=2, column=0, columnspan=2, pady=10)
 # Buttons for recognize and verify
-    recog_button = tk.Button(recognition_frame, text = "Recognize", command=recog)
+    recog_button = tk.Button(recognition_frame, text = "Recognize", 
+                             command=recognize_person)
     recog_button.grid(row=1, column=0, padx=10, pady=10)
 
-    verify_button = tk.Button(recognition_frame, text = "Verify", command=verify_person)
+    verify_button = tk.Button(recognition_frame, text = "Verify", 
+                              command=verify_person)
     verify_button.grid(row=1, column=1, padx=10, pady=10)
 # Back button to return to main_frame
-    back_button = tk.Button(recognition_frame, text="Back", command=lambda: show_frame(main_frame))
+    back_button = tk.Button(recognition_frame, text="Back", 
+                            command=lambda: show_frame(main_frame))
     back_button.grid(row=2, column=1,sticky="e", padx=10, pady=10)
 
 # Show the main frame first    
@@ -131,5 +173,9 @@ def main():
     root.mainloop()
 
 if __name__ == "__main__":
+    data.load_data()
+    model.load_model() 
     main()
+    data.cache()
+    model.save_model()
 
